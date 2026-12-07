@@ -184,11 +184,17 @@ verify_certificate_chain(sv_vendor_axis_communications_t *self,
       DEBUG_LOG("Certificate verification error: %s\n",
           X509_verify_cert_error_string(X509_STORE_CTX_get_error(ctx)));
     }
+    // TODO: Enable detailed logging for certificate verification errors, when it can be
+    // done in a safe way. Until then, only allow in tests.
+#ifdef SV_UNIT_TEST
     if (self->factory_provisioned) {
       self->supplemental_authenticity.public_key_validation = verified;
     } else {
       SV_THROW_IF(verified != 1, SV_AUTHENTICATION_ERROR);
     }
+#else
+    SV_THROW_IF(verified != 1, SV_CERTIFICATE_ERROR);
+#endif
 
   SV_CATCH()
   SV_DONE(status)
@@ -268,11 +274,13 @@ verify_and_parse_certificate_chain(sv_vendor_axis_communications_t *self)
       // '-' characters.
       char *start_pos = strstr((char *)common_name_str, "-");
       SV_THROW_IF(!start_pos, SV_VENDOR_ERROR);
+      SV_THROW_IF(strlen(start_pos) < 1, SV_VENDOR_ERROR);
       start_pos++;  // Skip the "-" character.
       char *end_pos = strstr(start_pos, "-");
       SV_THROW_IF(!end_pos, SV_VENDOR_ERROR);
       char *serial_number_str = OPENSSL_strndup(start_pos, end_pos - start_pos);
       SV_THROW_IF(!serial_number_str, SV_EXTERNAL_ERROR);
+      SV_THROW_IF(strlen(serial_number_str) > SV_VENDOR_AXIS_SER_NO_MAX_LENGTH, SV_VENDOR_ERROR);
       start_pos = serial_number_str;
       // Convert to upper case.
       while (*start_pos != '\0') {
