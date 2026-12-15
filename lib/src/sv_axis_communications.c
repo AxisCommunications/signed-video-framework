@@ -193,7 +193,7 @@ verify_certificate_chain(sv_vendor_axis_communications_t *self,
       SV_THROW_IF(verified != 1, SV_AUTHENTICATION_ERROR);
     }
 #else
-    SV_THROW_IF(verified != 1, SV_CERTIFICATE_ERROR);
+    SV_THROW_IF(verified != 1, SV_AUTHENTICATION_ERROR);
 #endif
 
   SV_CATCH()
