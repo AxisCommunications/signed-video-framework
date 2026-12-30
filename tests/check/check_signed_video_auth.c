@@ -3083,6 +3083,87 @@ START_TEST(remove_sei_frames_multiple_gops)
 END_TEST
 
 /* Test description
+ * The device starts a new signing session with a GOP of one single I-frame, which the
+ * client never receives. The first SEI describes that lost GOP, but arrives right after the
+ * first received I-frame. That I-frame belongs to the next GOP, hence the received video is
+ * intact and should never be reported as NOT OK.
+ */
+START_TEST(lost_first_one_frame_gop_multiple_gops)
+{
+  // Device side
+  struct sv_setting setting = settings[_i];
+  const unsigned signing_frequency = 3;
+  setting.signing_frequency = signing_frequency;
+  test_stream_t *list = create_signed_stream("IIPPIPPIPPIPPIPPIPPIPPIPPIPP", setting);
+  test_stream_check_types(list, "IIsPPIsPPISPPIsPPIsPPISPPIsPPIsPPISPP");
+
+  // Remove the first GOP: I IsPPIsPPISPPIsPPIsPPISPPIsPPIsPPISPP
+  const int remove_nalu_number = 1;
+  remove_item_then_check_and_free(list, remove_nalu_number, 'I');
+  test_stream_check_types(list, "IsPPIsPPISPPIsPPIsPPISPPIsPPIsPPISPP");
+
+  // Client side
+  //
+  // IsPPIsPPISPPIsPPIsPPISPPIsPPIsPPISPP
+  //
+  // Is                        PP                                    (signed, 2 pending)
+  // IsPPIsPPIS                ........P.                            ( valid, 1 pending)
+  //         ISPPIsPPIsPPIS            ............P.                ( valid, 1 pending)
+  //                     ISPPIsPPIsPPIS            ............P.    ( valid, 1 pending)
+  //                                                                          5 pending
+  //                                 ISPP                      P.PP  ( valid, 4 pending)
+  signed_video_accumulated_validation_t final_validation = {SV_AUTH_RESULT_OK, false, 36, 32, 4, 27,
+      24, 3, SV_PUBKEY_VALIDATION_NOT_FEASIBLE, true, 0, 0};
+  const struct validation_stats expected = {
+      .valid_gops = 3, .pending_bu = 5, .has_signature = 1, .final_validation = &final_validation};
+  validate_stream(NULL, list, expected, true);
+
+  test_stream_free(list);
+}
+END_TEST
+
+/* Test description
+ * The first P-frame of the stream is modified. No SEI is lost and the first SEI describes the first
+ * received GOP. Hence, that GOP should be reported as NOT OK and not be treated as if the SEI
+ * describes a GOP prior to the stream.
+ */
+START_TEST(modify_p_frame_in_first_gop_multiple_gops)
+{
+  // Device side
+  struct sv_setting setting = settings[_i];
+  const unsigned signing_frequency = 3;
+  setting.signing_frequency = signing_frequency;
+  test_stream_t *list = create_signed_stream("IPPIPPIPPIPPIPPIPPIP", setting);
+  test_stream_check_types(list, "IPPIsPPIsPPISPPIsPPIsPPISP");
+
+  // Modify first 'P' in first GOP: I P PIsPPIsPPISPPIsPPIsPPISP
+  const int modify_nalu_number = 2;
+  modify_list_item(list, modify_nalu_number, 'P');
+
+  // Client side
+  //
+  // IPPIsPPIsPPISPPIsPPIsPPISP
+  //
+  // IPPIs             PPPPP                       ( signed, 5 pending)
+  // IPPIsPPIsPPIS     .N.........P.               (invalid, 1 pending)
+  // IPPIsPPIsPPIS     NNN........P.                                   [GOP level]
+  //            ISPPIsPPIsPPIS    ............P.   (  valid, 1 pending)
+  //                                                         7 pending
+  //                        ISP               P.P  (invalid, 3 pending)
+  signed_video_accumulated_validation_t final_validation = {SV_AUTH_RESULT_NOT_OK, false, 26, 23, 3,
+      20, 18, 2, SV_PUBKEY_VALIDATION_NOT_FEASIBLE, true, 0, 0};
+  const struct validation_stats expected = {.valid_gops = 1,
+      .invalid_gops = 1,
+      .has_signature = 1,
+      .pending_bu = 7,
+      .final_validation = &final_validation};
+  validate_stream(NULL, list, expected, true);
+
+  test_stream_free(list);
+}
+END_TEST
+
+/* Test description
  * Verify that a valid authentication is returned if all BUs are added in the correct
  * order and the stream was generated from a legacy setup (tag v1.1.29).
  */
@@ -3188,6 +3269,8 @@ signed_video_suite(void)
   tcase_add_loop_test(tc, remove_one_i_frame_multiple_gops, s, e);
   tcase_add_loop_test(tc, modify_sei_frames_multiple_gops, s, e);
   tcase_add_loop_test(tc, remove_sei_frames_multiple_gops, s, e);
+  tcase_add_loop_test(tc, lost_first_one_frame_gop_multiple_gops, s, e);
+  tcase_add_loop_test(tc, modify_p_frame_in_first_gop_multiple_gops, s, e);
   // Legacy streams
   tcase_add_loop_test(tc, legacy_stream, s, e);
 
