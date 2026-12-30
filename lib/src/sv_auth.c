@@ -1224,6 +1224,13 @@ maybe_validate_gop(signed_video_t *self, bu_info_t *bu)
     bool stop_validating = false;
     while (has_pending_partial_gop(self) && !stop_validating && max_loop > 0) {
       bu_list_item_t *sei = NULL;
+      // If a result is ready to be reported and the next pending SEI is unsigned, that SEI belongs
+      // to the next signature. Validate it in the next round, when |latest| has been initialized.
+      // Otherwise, the current result is carried over to the next report.
+      if (validation_flags->has_auth_result && !validation_flags->waiting_for_signature) {
+        const bu_list_item_t *next_sei = bu_list_get_next_sei_item(bu_list);
+        if (next_sei && !next_sei->bu->is_signed) break;
+      }
       // Initialize latest validation if not validating intermediate GOPs.
       if (!validation_flags->waiting_for_signature && !validation_flags->has_auth_result) {
         latest->authenticity = SV_AUTH_RESULT_SIGNATURE_PRESENT;
