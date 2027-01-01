@@ -673,6 +673,30 @@ verify_hashes_without_sei(signed_video_t *self, int num_skips)
   return (num_marked_items - extra_marked_item > 0);
 }
 
+/* Checks if an unsigned |sei| describes a GOP prior to the received stream.
+ *
+ * A SEI triggered by a new GOP is generated upon the I-frame that ends the GOP it describes. Hence,
+ * if all I-frames prior to the |sei| are associated with it, the I-frame ending that GOP has not
+ * been received and the associated Bitstream Units belong to a later GOP.
+ */
+static bool
+sei_describes_prior_gop(const signed_video_t *self, const bu_list_item_t *sei)
+{
+  if (!sei || sei->bu->is_signed || self->gop_info->triggered_partial_gop) {
+    return false;
+  }
+
+  const bu_list_item_t *item = self->bu_list->first_item;
+  while (item && item != sei) {
+    if (item->bu && item->bu->is_first_bu_in_gop && item->associated_sei != sei) {
+      return false;
+    }
+    item = item->next;
+  }
+
+  return true;
+}
+
 /* Validates the authenticity using hashes in the |bu_list|.
  *
  * In brief, the validation verifies hashes and sets the |tmp_validation_status| given the outcome.
@@ -798,8 +822,11 @@ validate_authenticity(signed_video_t *self, bu_list_item_t *sei)
   // authenticity of a segment of a stream, e.g., an exported file, we start out of sync. The first
   // SEI may be associated with a GOP prior to this segment.
   if (validation_flags->is_first_validation && !validation_flags->sei_in_sync) {
+    // The Bitstream Units associated with an unsigned SEI are not marked as invalid until a
+    // signature arrives. Hence, |valid| can be OK even if the GOP hash could not be verified.
+    bool is_prior_gop = !verify_success && sei_describes_prior_gop(self, sei);
     // If validation was successful, the |current_partial_gop| is in sync.
-    if (valid != SV_AUTH_RESULT_OK && !has_valid_bu) {
+    if ((valid != SV_AUTH_RESULT_OK || is_prior_gop) && !has_valid_bu) {
       // We have validated the authenticity based on one single BU, but failed. A success can only
       // happen if we are at the beginning of the original stream. For all other cases, for example,
       // if we validate the authenticity of an exported file, the first SEI may be associated with a
